@@ -1,11 +1,11 @@
-export interface BookmarkInfo {
-  title: string;
-  url: string;
-  tags?: string[];
+import type { FeishuTarget } from '~/logic/settings'
+
+export interface BookmarkEditorData {
+  title: string
+  url: string
+  target: FeishuTarget | null
 }
 
-export interface MenuActionContext {
-  pageUrl?: string;
-  pageTitle?: string;
-  selectionText?: string;
-}
+export type ContentOverlayMessage =
+  | { type: 'openBookmarkEditor', data: BookmarkEditorData }
+  | { type: 'toggleOmniPalette', query?: string }

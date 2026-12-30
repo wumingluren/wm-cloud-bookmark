@@ -1,6 +1,6 @@
 /// <reference types="vitest" />
 
-import { dirname, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { UserConfig } from "vite";
 import { defineConfig } from "vite";
 import Vue from "@vitejs/plugin-vue";
@@ -9,7 +9,7 @@ import IconsResolver from "unplugin-icons/resolver";
 import Components from "unplugin-vue-components/vite";
 import AutoImport from "unplugin-auto-import/vite";
 import UnoCSS from "unocss/vite";
-import { isDev, port, r } from "./scripts/utils";
+import { extensionDir, isDev, port, r } from "./scripts/utils";
 import packageJson from "./package.json";
 import { ElementPlusResolver } from "unplugin-vue-components/resolvers";
 import {
@@ -108,7 +108,7 @@ export default defineConfig(({ command }) => ({
   },
   build: {
     watch: isDev ? {} : undefined,
-    outDir: r("extension/dist"),
+    outDir: join(extensionDir, "dist"),
     emptyOutDir: false,
     sourcemap: isDev ? "inline" : false,
     // https://developer.chrome.com/docs/webstore/program_policies/#:~:text=Code%20Readability%20Requirements

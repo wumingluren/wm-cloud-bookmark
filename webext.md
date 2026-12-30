@@ -107,7 +107,7 @@ Firefox 开发者可改用：
 pnpm dev-firefox
 ```
 
-`web-ext` 会在 `extension/` 文件变更时自动重载扩展
+Firefox 加载 `extension-firefox/`，也可运行 `pnpm start:firefox` 监听该目录。
 
 > 虽然 Vite 在大多数情况下会自动处理热更新，但仍推荐使用, [Extensions Reloader](https://chrome.google.com/webstore/detail/fimgfedafeadlieiabdeeaodndnlbhid) 以获得更干净的重载体验
 
@@ -123,9 +123,10 @@ pnpm dev-firefox
 
 ```bash
 pnpm build
+pnpm build:firefox
 ```
 
-然后打包 extension 目录下的文件，可将 extension.crx 或 extension.xpi 上传至相应的扩展商店
+`pnpm pack` 从 `extension/` 打包 Chromium 产物，从 `extension-firefox/` 打包 Firefox 产物。
 
 ## Credits
 

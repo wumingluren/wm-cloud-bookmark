@@ -1,10 +1,11 @@
 import fs from 'fs-extra'
+import { join } from 'node:path'
 import { getManifest } from '../src/manifest'
-import { log, r } from './utils'
+import { extensionDir, isFirefox, log, r } from './utils'
 
 export async function writeManifest() {
-  await fs.writeJSON(r('extension/manifest.json'), await getManifest(), { spaces: 2 })
+  if (isFirefox)
+    await fs.copy(r('extension/assets'), join(extensionDir, 'assets'))
+  await fs.outputJSON(join(extensionDir, 'manifest.json'), await getManifest(), { spaces: 2 })
   log('PRE', 'write manifest.json')
 }
-
-writeManifest()

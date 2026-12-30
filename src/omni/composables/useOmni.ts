@@ -1,6 +1,7 @@
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { sendMessage } from 'webext-bridge/content-script'
+import { storage } from 'webextension-polyfill'
 import { OMNI_GROUP_LABELS, OMNI_GROUP_ORDER } from '../constants'
 import { parseOmniQuery } from '../parser/parseQuery'
 import type {
@@ -13,6 +14,7 @@ import type {
 } from '../types'
 import { orderOmniResults } from '../utils/orderResults'
 import { omniSettings } from '~/composables/useSettings'
+import { FEISHU_SETTINGS_KEYS } from '~/logic/settings'
 
 interface UseOmniOptions {
   initialQuery?: string
@@ -99,6 +101,7 @@ export function useOmni(options: UseOmniOptions = {}) {
   } | null>(null)
   const confirmingActionKey = ref<string | null>(null)
   let searchSequence = 0
+  let disposed = false
 
   const parsedQuery = computed(() => parseOmniQuery(query.value))
   const flatResults = computed(() => orderOmniResults(results.value))
@@ -187,6 +190,7 @@ export function useOmni(options: UseOmniOptions = {}) {
 
   async function search() {
     const sequence = ++searchSequence
+    const keyword = query.value
     isSearching.value = true
     isHydratingRemote.value = false
 
@@ -201,7 +205,7 @@ export function useOmni(options: UseOmniOptions = {}) {
 
     try {
       const response = await requestSearchPhase({
-        query: query.value,
+        query: keyword,
         sources: searchPlan.primarySources,
       })
 
@@ -243,7 +247,7 @@ export function useOmni(options: UseOmniOptions = {}) {
       }
 
       const secondaryResponse = await requestSearchPhase({
-        query: query.value,
+        query: keyword,
         sources: searchPlan.secondarySources,
       })
 
@@ -284,9 +288,11 @@ export function useOmni(options: UseOmniOptions = {}) {
         return
       }
 
+      const keepLocalResults = isHydratingRemote.value
       isSearching.value = false
       isHydratingRemote.value = false
-      updateResults([])
+      if (!keepLocalResults)
+        updateResults([])
       status.value = {
         tone: 'error',
         text: (error as Error).message || 'Omni 搜索失败',
@@ -295,17 +301,36 @@ export function useOmni(options: UseOmniOptions = {}) {
   }
 
   const debouncedSearch = useDebounceFn(() => {
-    void search()
+    if (!disposed)
+      void search()
   }, 180)
 
   watch(
     query,
     () => {
+      searchSequence += 1
       confirmingActionKey.value = null
       debouncedSearch()
     },
     { immediate: true },
   )
+
+  function handleFeishuSettingsChange(changes: Record<string, unknown>, area: string) {
+    if (area !== 'local' || !FEISHU_SETTINGS_KEYS.some(key => key in changes))
+      return
+
+    confirmingActionKey.value = null
+    clearStatus()
+    updateResults(results.value.filter(result => !result.id.startsWith('feishu:')))
+    void search()
+  }
+
+  storage.onChanged.addListener(handleFeishuSettingsChange)
+  onScopeDispose(() => {
+    disposed = true
+    searchSequence += 1
+    storage.onChanged.removeListener(handleFeishuSettingsChange)
+  })
 
   watch(flatResults, () => {
     if (flatResults.value.length === 0) {

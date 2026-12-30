@@ -1,12 +1,18 @@
 import { onMessage } from 'webext-bridge/background'
+import browser from 'webextension-polyfill'
+import type { Tabs } from 'webextension-polyfill'
+import { canOpenContentOverlay, sendToContentOverlay } from './services/contentOverlay'
 import { MenuService } from './services/menuService'
 import { OmniService } from './services/omniService'
 import {
-  type FeishuConfigItem,
+  DEFAULT_OTHER_SETTINGS,
   STORAGE_KEYS,
+  getActiveFeishuConfig,
   getSettingsFromStorage,
-} from '~/composables/useSettings'
-import { isForbiddenUrl } from '~/env'
+  hasFeishuCredentials,
+  sameFeishuDestination,
+} from '~/logic/settings'
+import type { FeishuTarget } from '~/logic/settings'
 import type {
   OmniActionDescriptor,
   OmniResult,
@@ -15,108 +21,34 @@ import type {
 } from '~/omni/types'
 import { FeishuService } from '~/services/feishu'
 
-if (import.meta.hot) {
-  // @ts-expect-error for background HMR
-  import('/@vite/client')
-  import('./contentScriptHMR')
-}
-
 const omniService = new OmniService()
 
-async function getValidFeishuService(): Promise<FeishuService> {
-  const configs = await getSettingsFromStorage<FeishuConfigItem[]>(
-    STORAGE_KEYS.FEISHU_CONFIGS,
-    [],
-  )
-  const activeConfigId = await getSettingsFromStorage<string>(
-    STORAGE_KEYS.ACTIVE_CONFIG_ID,
-    '',
-  )
-  const activeConfig = configs.find(config => config.id === activeConfigId)
-
-  if (activeConfig?.appId && activeConfig.appSecret && activeConfig.baseId && activeConfig.tableId) {
-    return new FeishuService(activeConfig)
-  }
-
-  const legacyConfig = await getSettingsFromStorage(
-    STORAGE_KEYS.LEGACY_FEISHU_CONFIG,
-    {
-      appId: '',
-      appSecret: '',
-      baseId: '',
-      tableId: '',
-    },
-  )
-
-  if (!legacyConfig?.appId || !legacyConfig?.appSecret) {
-    throw new Error('请先配置飞书应用的 AppID 和 AppSecret')
-  }
-
-  return new FeishuService(legacyConfig)
+async function getValidFeishuService(expectedTarget?: FeishuTarget): Promise<FeishuService> {
+  const config = await getActiveFeishuConfig()
+  if (!hasFeishuCredentials(config))
+    throw new Error('请在设置中完成当前飞书配置')
+  if (expectedTarget && (expectedTarget.id !== config.id || !sameFeishuDestination(expectedTarget, config)))
+    throw new Error('当前飞书配置已切换，请重新打开收藏窗口')
+  return FeishuService.forConfig(config)
 }
 
-const USE_SIDE_PANEL = false
-
-if (USE_SIDE_PANEL) {
-  // @ts-expect-error Chromium sidePanel is not in shared polyfill types
-  browser.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((error: unknown) => console.error(error))
-}
-
-async function injectContentScript(tabId: number): Promise<void> {
-  const scriptingApi = (browser as typeof browser & {
-    scripting?: {
-      executeScript?: (options: {
-        target: { tabId: number }
-        files: string[]
-      }) => Promise<unknown>
-    }
-  }).scripting
-
-  if (!scriptingApi?.executeScript) {
-    throw new Error('当前浏览器不支持动态注入内容脚本')
-  }
-
-  await scriptingApi.executeScript({
-    target: { tabId },
-    files: ['dist/contentScripts/index.global.js'],
-  })
-
-  await new Promise(resolve => setTimeout(resolve, 80))
-}
-
-async function openOmniPaletteInTab(tabId: number): Promise<void> {
-  try {
-    await browser.tabs.sendMessage(tabId, {
-      type: 'toggleOmniPalette',
-    })
-  }
-  catch {
-    await injectContentScript(tabId)
-    await browser.tabs.sendMessage(tabId, {
-      type: 'toggleOmniPalette',
-    })
-  }
-}
-
-browser.commands.onCommand.addListener(async (command) => {
+browser.commands.onCommand.addListener(async (command, tab?: Tabs.Tab) => {
   if (command !== 'toggle-omni') {
     return
   }
 
-  const [activeTab] = await browser.tabs.query({
+  const activeTab = tab ?? (await browser.tabs.query({
     active: true,
     lastFocusedWindow: true,
-  })
+  }))[0]
 
-  if (!activeTab?.id || !activeTab.url || isForbiddenUrl(activeTab.url)) {
+  if (activeTab?.id === undefined || !activeTab.url || !canOpenContentOverlay(activeTab.url)) {
     console.warn('当前页面不支持打开 Omni 面板')
     return
   }
 
   try {
-    await openOmniPaletteInTab(activeTab.id)
+    await sendToContentOverlay(activeTab.id, { type: 'toggleOmniPalette' })
   }
   catch (error) {
     console.error('打开 Omni 面板失败:', error)
@@ -125,9 +57,11 @@ browser.commands.onCommand.addListener(async (command) => {
 
 onMessage(
   'saveBookmark',
-  async (message: { data: { title: string, url: string, tags?: string } }) => {
+  async (message: { data: { title: string, url: string, tags?: string, target: FeishuTarget } }) => {
     try {
-      const feishuService = await getValidFeishuService()
+      if (!message.data.target)
+        throw new Error('请重新打开收藏窗口')
+      const feishuService = await getValidFeishuService(message.data.target)
       await feishuService.saveBookmark(message.data)
 
       return { success: true }
@@ -139,9 +73,11 @@ onMessage(
   },
 )
 
-onMessage('checkUrl', async (message: { data: { url: string } }) => {
+onMessage('checkUrl', async (message: { data: { url: string, target: FeishuTarget } }) => {
   try {
-    const feishuService = await getValidFeishuService()
+    if (!message.data.target)
+      throw new Error('请重新打开收藏窗口')
+    const feishuService = await getValidFeishuService(message.data.target)
     const exists = await feishuService.isUrlExists(message.data.url)
 
     return {
@@ -160,17 +96,18 @@ onMessage('checkUrl', async (message: { data: { url: string } }) => {
   }
 })
 
-async function initialize() {
-  const menuService = new MenuService()
-  await menuService.initialize()
-}
-
-initialize().catch(console.error)
+new MenuService().initialize()
 
 onMessage('getRecommendedBookmarks', async () => {
   try {
-    const feishuService = await getValidFeishuService()
-    const recommendedBookmarks = await feishuService.getRecommendedBookmarks()
+    const [feishuService, settings] = await Promise.all([
+      getValidFeishuService(),
+      getSettingsFromStorage(STORAGE_KEYS.OTHER_SETTINGS, DEFAULT_OTHER_SETTINGS),
+    ])
+    const limit = Number.isInteger(settings.recommendCount)
+      ? Math.max(1, Math.min(settings.recommendCount, 50))
+      : DEFAULT_OTHER_SETTINGS.recommendCount
+    const recommendedBookmarks = await feishuService.getRecommendedBookmarks(limit)
 
     return {
       success: true,

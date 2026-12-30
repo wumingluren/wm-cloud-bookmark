@@ -1,18 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { storage } from 'webextension-polyfill'
 import { sendMessage } from 'webext-bridge/content-script'
 import BookmarkList from './components/BookmarkList.vue'
 import SearchBar from './components/SearchBar.vue'
 import ThemeSwitcher from './components/ThemeSwitcher.vue'
 import { useNewTabTheme } from './composables/useNewTabTheme'
 import type { Bookmark } from './types'
+import { FEISHU_SETTINGS_KEYS } from '~/logic/settings'
 
 const randomBookmarks = ref<Bookmark[]>([])
 const searchResults = ref<Bookmark[]>([])
 const searchQuery = ref('')
 const isLoading = ref(false)
 const isSearching = ref(false)
-const errorMessage = ref('')
+const recommendationError = ref('')
+const searchError = ref('')
+let recommendationSequence = 0
+let searchSequence = 0
 
 const todayLabel = new Intl.DateTimeFormat('zh-CN', {
   month: 'long',
@@ -21,6 +26,7 @@ const todayLabel = new Intl.DateTimeFormat('zh-CN', {
 }).format(new Date())
 
 const hasSearchQuery = computed(() => searchQuery.value.trim().length > 0)
+const errorMessage = computed(() => hasSearchQuery.value ? searchError.value : recommendationError.value)
 
 const displayedBookmarks = computed(() =>
   hasSearchQuery.value ? searchResults.value : randomBookmarks.value,
@@ -46,6 +52,7 @@ const showSearchEmpty = computed(
   () =>
     hasSearchQuery.value
     && !isSearching.value
+    && !searchError.value
     && searchResults.value.length === 0,
 )
 
@@ -53,6 +60,7 @@ const showRecommendationEmpty = computed(
   () =>
     !hasSearchQuery.value
     && !isLoading.value
+    && !recommendationError.value
     && randomBookmarks.value.length === 0,
 )
 
@@ -60,11 +68,14 @@ const { activeTheme, selectedThemeId, themePresets, setTheme }
   = useNewTabTheme()
 
 async function fetchRecommendedBookmarks() {
+  const sequence = ++recommendationSequence
   try {
     isLoading.value = true
-    errorMessage.value = ''
+    recommendationError.value = ''
 
     const response = await sendMessage('getRecommendedBookmarks', {})
+    if (sequence !== recommendationSequence)
+      return
     const typedResponse = response as unknown as {
       success: boolean
       data: Bookmark[]
@@ -78,26 +89,27 @@ async function fetchRecommendedBookmarks() {
     randomBookmarks.value = typedResponse.data
   }
   catch (error) {
-    errorMessage.value = (error as Error).message
-    console.error('获取推荐书签失败:', error)
+    if (sequence === recommendationSequence)
+      recommendationError.value = (error as Error).message
   }
   finally {
-    isLoading.value = false
+    if (sequence === recommendationSequence)
+      isLoading.value = false
   }
 }
 
 async function searchBookmarks(query: string) {
-  if (!query.trim()) {
-    searchResults.value = []
+  const sequence = ++searchSequence
+  searchResults.value = []
+  searchError.value = ''
+  isSearching.value = Boolean(query)
+  if (!query)
     return
-  }
 
   try {
-    isSearching.value = true
-    errorMessage.value = ''
-    searchResults.value = []
-
     const response = await sendMessage('searchBookmarks', { query })
+    if (sequence !== searchSequence)
+      return
     const typedResponse = response as unknown as {
       success: boolean
       data: Bookmark[]
@@ -111,21 +123,42 @@ async function searchBookmarks(query: string) {
     searchResults.value = typedResponse.data
   }
   catch (error) {
-    errorMessage.value = (error as Error).message
-    console.error('搜索书签失败:', error)
+    if (sequence === searchSequence)
+      searchError.value = (error as Error).message
   }
   finally {
-    isSearching.value = false
+    if (sequence === searchSequence)
+      isSearching.value = false
   }
 }
 
 async function handleSearch(query: string) {
-  searchQuery.value = query.trim()
-  await searchBookmarks(searchQuery.value)
+  const keyword = query.trim()
+  if (isSearching.value && keyword === searchQuery.value)
+    return
+
+  searchQuery.value = keyword
+  await searchBookmarks(keyword)
 }
 
-onMounted(async () => {
-  await fetchRecommendedBookmarks()
+function handleStorageChange(changes: Record<string, unknown>, area: string) {
+  if (area !== 'local' || !FEISHU_SETTINGS_KEYS.some(key => key in changes))
+    return
+
+  randomBookmarks.value = []
+  void fetchRecommendedBookmarks()
+  void searchBookmarks(searchQuery.value)
+}
+
+onMounted(() => {
+  storage.onChanged.addListener(handleStorageChange)
+  void fetchRecommendedBookmarks()
+})
+
+onUnmounted(() => {
+  storage.onChanged.removeListener(handleStorageChange)
+  recommendationSequence += 1
+  searchSequence += 1
 })
 </script>
 

@@ -1,13 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { sendMessage } from "webext-bridge/content-script";
+import type { BookmarkEditorData } from "~/types/menu";
 
-interface Props {
-  title: string;
-  url: string;
-}
-
-const props = defineProps<Props>();
+const props = defineProps<BookmarkEditorData>();
 const emit = defineEmits<{
   save: [bookmark: { title: string; url: string; tags: string }];
   cancel: [];
@@ -21,37 +17,52 @@ const formData = ref({
 
 const isSaving = ref(false);
 const errorMessage = ref("");
+const statusMessage = ref("");
 const isChecking = ref(false);
 
+watch(() => formData.value.url, () => {
+  errorMessage.value = "";
+  statusMessage.value = "";
+});
+
 async function checkUrl() {
+  const target = props.target;
+  const url = formData.value.url.trim();
+  if (!target || !url || isChecking.value || isSaving.value) return;
+
   try {
     isChecking.value = true;
     errorMessage.value = "";
+    statusMessage.value = "";
 
     const response = (await sendMessage("checkUrl", {
-      url: formData.value.url,
+      url,
+      target,
     })) as {
       success: boolean;
       exists: boolean;
       error?: string;
     };
 
-    if (response.exists) {
-      errorMessage.value = "该网址已经收藏过了";
-    } else {
-      errorMessage.value = "该网址尚未收藏";
+    if (!response?.success) throw new Error(response?.error || "检查网址失败");
+
+    if (url === formData.value.url.trim()) {
+      statusMessage.value = response.exists ? "该网址已经收藏过了" : "该网址尚未收藏";
     }
   } catch (error) {
-    errorMessage.value = (error as Error).message;
+    if (url === formData.value.url.trim()) errorMessage.value = (error as Error).message;
   } finally {
     isChecking.value = false;
   }
 }
 
 async function handleSave() {
+  const target = props.target;
+  if (!target || isSaving.value || isChecking.value) return;
+
   try {
-    errorMessage.value = ""; // 重置错误信息
-    console.log("开始保存书签");
+    errorMessage.value = "";
+    statusMessage.value = "";
     isSaving.value = true;
 
     // 将 Proxy 对象转换为普通对象
@@ -61,7 +72,7 @@ async function handleSave() {
       tags: formData.value.tags, // 添加标签
     };
 
-    const response = (await sendMessage("saveBookmark", bookmarkData)) as {
+    const response = (await sendMessage("saveBookmark", { ...bookmarkData, target })) as {
       success: boolean;
       error?: string;
     };
@@ -88,6 +99,8 @@ async function handleSave() {
       <h2 class="text-xl font-semibold mb-6 mt-0 text-center">
         保存书签到飞书
       </h2>
+      <p v-if="target" class="mb-4 text-sm text-gray-700">收藏到 {{ target.name }}</p>
+      <p v-else class="mb-4 text-sm text-red-600" role="alert">请在扩展设置中完成飞书配置。</p>
 
       <form @submit.prevent="handleSave" class="space-y-4 text-left">
         <div class="space-y-2">
@@ -132,7 +145,7 @@ async function handleSave() {
             type="button"
             class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-solid border-gray-300 rounded-md hover:bg-gray-50 whitespace-nowrap"
             @click="checkUrl"
-            :disabled="isChecking"
+            :disabled="!target || !formData.url.trim() || isChecking || isSaving"
           >
             {{ isChecking ? "检测中..." : "检测是否收藏" }}
           </button>
@@ -148,7 +161,7 @@ async function handleSave() {
           <button
             type="submit"
             class="px-4 py-2 text-sm font-medium text-white bg-primary border border-transparent rounded-md hover:bg-primary/90 whitespace-nowrap"
-            :disabled="isSaving"
+            :disabled="!target || isSaving || isChecking"
           >
             {{ isSaving ? "保存中..." : "保存" }}
           </button>
@@ -156,10 +169,14 @@ async function handleSave() {
 
         <div
           v-if="errorMessage"
+          role="alert"
           class="mt-4 p-4 text-base text-center bg-red-50 border border-red-200 rounded text-red-500"
         >
           {{ errorMessage }}
         </div>
+        <p v-else-if="statusMessage" class="mt-4 text-sm text-center text-gray-700" role="status">
+          {{ statusMessage }}
+        </p>
       </form>
     </div>
   </div>

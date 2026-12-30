@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { computed, ref } from "vue";
+import type { FeishuConfigItem } from "~/logic/settings";
+import { STORAGE_KEYS, resolveFeishuSettings, saveFeishuSettings } from "~/logic/settings";
 import { useWebExtensionStorage } from "~/composables/useWebExtensionStorage";
 import { FeishuService } from "~/services/feishu";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -9,30 +11,22 @@ function generateId() {
   return `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 }
 
-// 定义飞书配置类型
-interface FeishuConfigItem {
-  id: string;
-  name: string;
-  appId: string;
-  appSecret: string;
-  baseId: string;
-  tableId: string;
-}
-
-// 定义飞书配置存储 - 兼容旧版本
-const legacyFeishuConfig = useWebExtensionStorage("feishu-config", {
+const legacyFeishuConfig = useWebExtensionStorage(STORAGE_KEYS.LEGACY_FEISHU_CONFIG, {
   appId: "",
   appSecret: "",
   baseId: "",
   tableId: "",
-});
+}, { writeDefaults: false });
 
-// 新的多配置存储，明确指定类型
-const feishuConfigs = useWebExtensionStorage<FeishuConfigItem[]>(
-  "feishu-configs",
-  []
+const storedConfigs = useWebExtensionStorage<FeishuConfigItem[]>(
+  STORAGE_KEYS.FEISHU_CONFIGS, [], { writeDefaults: false },
 );
-const activeConfigId = useWebExtensionStorage("active-config-id", "");
+const storedActiveId = useWebExtensionStorage(STORAGE_KEYS.ACTIVE_CONFIG_ID, "", { writeDefaults: false });
+const feishuSettings = computed(() => resolveFeishuSettings(
+  storedConfigs.value, storedActiveId.value, legacyFeishuConfig.value,
+));
+const feishuConfigs = computed(() => feishuSettings.value.configs);
+const activeConfigId = computed(() => feishuSettings.value.active?.id ?? "");
 
 // 表单数据
 const formData = ref<FeishuConfigItem>({
@@ -46,47 +40,6 @@ const formData = ref<FeishuConfigItem>({
 
 // 控制配置表单的显示/隐藏
 const showConfigForm = ref(false);
-
-// 更新旧配置以保持兼容性
-function updateLegacyConfig() {
-  if (activeConfigId.value && feishuConfigs.value.length > 0) {
-    const activeConfig = feishuConfigs.value.find(
-      (config) => config.id === activeConfigId.value
-    );
-    if (activeConfig) {
-      // 更新旧配置存储，保持向后兼容
-      legacyFeishuConfig.value = {
-        appId: activeConfig.appId,
-        appSecret: activeConfig.appSecret,
-        baseId: activeConfig.baseId,
-        tableId: activeConfig.tableId,
-      };
-    }
-  }
-}
-
-// 监听配置列表变化
-watch(
-  () => feishuConfigs.value,
-  () => {
-    // 如果没有活动配置但有配置列表，选择第一个
-    if (!activeConfigId.value && feishuConfigs.value.length > 0) {
-      activeConfigId.value = feishuConfigs.value[0].id;
-    }
-    // 如果活动配置不在列表中，重置
-    else if (
-      activeConfigId.value &&
-      !feishuConfigs.value.find((c) => c.id === activeConfigId.value)
-    ) {
-      if (feishuConfigs.value.length > 0) {
-        activeConfigId.value = feishuConfigs.value[0].id;
-      } else {
-        activeConfigId.value = "";
-        resetForm();
-      }
-    }
-  }
-);
 
 // 保存状态
 const isSaving = ref(false);
@@ -181,24 +134,17 @@ async function saveConfig() {
       formData.value.id = generateId();
     }
 
-    // 检查是新增还是更新
-    const existingIndex = feishuConfigs.value.findIndex(
-      (c) => c.id === formData.value.id
-    );
+    const config = { ...formData.value };
+    const configs = [...feishuConfigs.value];
+    const existingIndex = configs.findIndex((candidate) => candidate.id === config.id);
 
     if (existingIndex >= 0) {
-      // 更新现有配置
-      feishuConfigs.value[existingIndex] = { ...formData.value };
+      configs[existingIndex] = config;
     } else {
-      // 添加新配置
-      feishuConfigs.value.push({ ...formData.value });
+      configs.push(config);
     }
 
-    // 设置为活动配置
-    activeConfigId.value = formData.value.id;
-
-    // 更新旧配置以保持兼容性
-    updateLegacyConfig();
+    await saveFeishuSettings(configs, config.id);
 
     ElMessage.success("保存成功");
     showConfigForm.value = false; // 保存成功后隐藏表单
@@ -210,28 +156,30 @@ async function saveConfig() {
 }
 
 // 删除配置
-function deleteConfig(id: string) {
+async function deleteConfig(id: string) {
   if (feishuConfigs.value.length <= 1) {
     ElMessage.warning("至少保留一个配置");
     return;
   }
 
-  feishuConfigs.value = feishuConfigs.value.filter((c) => c.id !== id);
-
-  if (activeConfigId.value === id) {
-    activeConfigId.value = feishuConfigs.value[0]?.id || "";
+  const configs = feishuConfigs.value.filter((config) => config.id !== id);
+  const nextActiveId = activeConfigId.value === id ? configs[0].id : activeConfigId.value;
+  try {
+    await saveFeishuSettings(configs, nextActiveId);
+    ElMessage.success("删除成功");
+  } catch (error) {
+    ElMessage.error(`删除失败：${(error as Error).message}`);
   }
-
-  updateLegacyConfig();
-
-  ElMessage.success("删除成功");
 }
 
 // 设置为活动配置
-function setActiveConfig(id: string) {
-  activeConfigId.value = id;
-  updateLegacyConfig();
-  ElMessage.success("已切换配置");
+async function setActiveConfig(id: string) {
+  try {
+    await saveFeishuSettings(feishuConfigs.value, id);
+    ElMessage.success("已切换配置");
+  } catch (error) {
+    ElMessage.error(`切换失败：${(error as Error).message}`);
+  }
 }
 
 // 编辑配置

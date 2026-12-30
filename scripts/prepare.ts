@@ -1,8 +1,9 @@
 // generate stub index.html files for dev entry
-import { execSync } from "node:child_process";
+import { join } from "node:path";
 import fs from "fs-extra";
 import chokidar from "chokidar";
-import { isDev, log, port, r } from "./utils";
+import { writeManifest } from "./manifest";
+import { extensionDir, isDev, log, port, r } from "./utils";
 
 /**
  * Stub index.html to use Vite in development
@@ -11,7 +12,6 @@ async function stubIndexHtml() {
   const views = ["options", "popup", "sidepanel", "newtab"];
 
   for (const view of views) {
-    await fs.ensureDir(r(`extension/dist/${view}`));
     let data = await fs.readFile(r(`src/${view}/index.html`), "utf-8");
     data = data
       .replace('"./main.ts"', `"http://localhost:${port}/${view}/main.ts"`)
@@ -19,23 +19,25 @@ async function stubIndexHtml() {
         '<div id="app"></div>',
         '<div id="app">Vite server did not start</div>'
       );
-    await fs.writeFile(r(`extension/dist/${view}/index.html`), data, "utf-8");
+    await fs.outputFile(join(extensionDir, "dist", view, "index.html"), data, "utf-8");
     log("PRE", `stub ${view}`);
   }
 }
 
-function writeManifest() {
-  execSync("npx esno ./scripts/manifest.ts", { stdio: "inherit" });
-}
+async function prepare() {
+  await writeManifest();
+  if (!isDev) return;
 
-writeManifest();
-
-if (isDev) {
-  stubIndexHtml();
+  await stubIndexHtml();
   chokidar.watch(r("src/**/*.html")).on("change", () => {
-    stubIndexHtml();
+    void stubIndexHtml().catch(console.error);
   });
   chokidar.watch([r("src/manifest.ts"), r("package.json")]).on("change", () => {
-    writeManifest();
+    void writeManifest().catch(console.error);
   });
 }
+
+void prepare().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

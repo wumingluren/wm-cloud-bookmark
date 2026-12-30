@@ -1,24 +1,21 @@
 <script setup lang="ts">
 import 'uno.css'
 import { ref } from 'vue'
+import browser from 'webextension-polyfill'
 import BookmarkEditor from '~/components/BookmarkEditor.vue'
 import OmniPalette from '~/omni/components/OmniPalette.vue'
+import type { BookmarkEditorData, ContentOverlayMessage } from '~/types/menu'
 
-const bookmarkInfo = ref<{
-  title: string
-  url: string
-} | null>(null)
-const isBookmarkEditorVisible = ref(false)
+const bookmarkInfo = ref<BookmarkEditorData | null>(null)
+const bookmarkEditorKey = ref(0)
 const isOmniVisible = ref(false)
 const omniInitialQuery = ref('')
 
 function closeBookmarkEditor() {
-  isBookmarkEditorVisible.value = false
   bookmarkInfo.value = null
 }
 
 function openOmniPalette(query = '') {
-  isBookmarkEditorVisible.value = false
   bookmarkInfo.value = null
   omniInitialQuery.value = query
   isOmniVisible.value = true
@@ -39,40 +36,33 @@ function closeOmniPalette() {
   omniInitialQuery.value = ''
 }
 
-browser.runtime.onMessage.addListener((message: any) => {
+browser.runtime.onMessage.addListener((message: ContentOverlayMessage, sender) => {
+  if (sender.id !== browser.runtime.id)
+    return
+
   if (message.type === 'openBookmarkEditor') {
+    bookmarkEditorKey.value += 1
     bookmarkInfo.value = message.data
     isOmniVisible.value = false
-    isBookmarkEditorVisible.value = true
+    return Promise.resolve(true)
   }
 
   if (message.type === 'toggleOmniPalette') {
     toggleOmniPalette(message.query)
-  }
-
-  if (message.type === 'openOmniPalette') {
-    openOmniPalette(message.query)
-  }
-
-  if (message.type === 'closeOmniPalette') {
-    closeOmniPalette()
+    return Promise.resolve(true)
   }
 })
-
-async function handleSave() {
-  closeBookmarkEditor()
-}
 </script>
 
 <template>
   <div class="extension-overlay-root">
-    <div v-if="isBookmarkEditorVisible && bookmarkInfo">
-      <BookmarkEditor
-        v-bind="bookmarkInfo"
-        @save="handleSave"
-        @cancel="closeBookmarkEditor"
-      />
-    </div>
+    <BookmarkEditor
+      v-if="bookmarkInfo"
+      :key="bookmarkEditorKey"
+      v-bind="bookmarkInfo"
+      @save="closeBookmarkEditor"
+      @cancel="closeBookmarkEditor"
+    />
 
     <OmniPalette
       v-if="isOmniVisible"

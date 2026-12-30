@@ -2,11 +2,10 @@
 import { ref, watch } from "vue";
 import { useWebExtensionStorage } from "~/composables/useWebExtensionStorage";
 import { ElMessage } from "element-plus";
+import { DEFAULT_OTHER_SETTINGS, STORAGE_KEYS } from "~/logic/settings";
 
 // 其他配置
-const otherSettings = useWebExtensionStorage("other-settings", {
-  recommendCount: 12, // 默认推荐书签条数
-});
+const otherSettings = useWebExtensionStorage(STORAGE_KEYS.OTHER_SETTINGS, DEFAULT_OTHER_SETTINGS, { writeDefaults: false });
 
 // 推荐书签条数
 const recommendCount = ref(otherSettings.value.recommendCount);

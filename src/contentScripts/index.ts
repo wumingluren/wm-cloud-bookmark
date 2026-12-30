@@ -1,16 +1,16 @@
 /* eslint-disable no-console */
 // 导入必要的库和模块
-import { createApp } from 'vue' // Vue 3的创建应用方法
-import App from './views/App.vue' // 主应用组件
-import { setupApp } from '~/logic/common-setup' // 通用应用设置
+import { createApp } from 'vue'
+import browser from 'webextension-polyfill'
+import App from './views/App.vue'
+import { setupApp } from '~/logic/common-setup'
 
 // 使用IIFE(立即调用函数表达式)来封装内容脚本逻辑
 // 这是为了确保变量作用域隔离，避免污染全局空间
 (() => {
-  // 内容脚本加载时的日志
-  console.info('[vitesse-webext] Hello world from content script')
-
-  if (document.getElementById(__NAME__)) {
+  const overlayKey = Symbol.for(`${__NAME__}:content-overlay`)
+  const context = globalThis as typeof globalThis & Record<symbol, boolean | undefined>
+  if (window.top !== window || context[overlayKey]) {
     return
   }
 
@@ -38,7 +38,8 @@ import { setupApp } from '~/logic/common-setup' // 通用应用设置
   shadowDOM.appendChild(root)
 
   // 7. 将容器添加到页面body中
-  document.body.appendChild(container)
+  const host = document.body ?? document.documentElement
+  host.appendChild(container)
 
   // 8. 创建Vue应用实例并进行通用设置
   const app = createApp(App)
@@ -46,4 +47,5 @@ import { setupApp } from '~/logic/common-setup' // 通用应用设置
 
   // 9. 挂载应用到准备好的根元素
   app.mount(root)
+  context[overlayKey] = true
 })()

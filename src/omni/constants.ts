@@ -53,4 +53,4 @@ export const OMNI_COMMAND_ALIASES: Record<string, OmniQueryMode> = {
   动作: 'actions',
 }
 
-export const OMNI_SHORTCUT_LABEL = 'Cmd/Ctrl + Shift + K'
+export const OMNI_SHORTCUT_LABEL = 'Win Alt+K / Mac Option(⌥)+K'

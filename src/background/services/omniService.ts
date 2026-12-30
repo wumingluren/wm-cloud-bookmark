@@ -1,5 +1,6 @@
 import type { Bookmarks, Tabs } from 'webextension-polyfill'
-import { type FeishuConfigItem, STORAGE_KEYS, getSettingsFromStorage } from '~/composables/useSettings'
+import { STORAGE_KEYS, getActiveFeishuConfig, getSettingsFromStorage, hasFeishuCredentials } from '~/logic/settings'
+import type { FeishuConfigItem } from '~/logic/settings'
 import { isForbiddenUrl } from '~/env'
 import { DEFAULT_OMNI_SETTINGS } from '~/omni/constants'
 import { parseOmniQuery } from '~/omni/parser/parseQuery'
@@ -18,12 +19,8 @@ import { FeishuService } from '~/services/feishu'
 const RECENT_STORAGE_KEY = 'omni-recent-items'
 const MAX_RECENT_ITEMS = 8
 
-interface ActiveFeishuConfig {
-  name: string
-  appId: string
-  appSecret: string
-  baseId: string
-  tableId: string
+function feishuScope(config: FeishuConfigItem): string {
+  return JSON.stringify([config.id, config.appId, config.baseId, config.tableId])
 }
 
 interface ActionDefinition {
@@ -133,6 +130,12 @@ export class OmniService {
       }
     })
 
+    const feishuFailure = enabledSources?.size === 1 && enabledSources.has('feishu')
+      ? settled.find(entry => entry.status === 'rejected')
+      : undefined
+    if (feishuFailure?.status === 'rejected')
+      message = feishuFailure.reason instanceof Error ? feishuFailure.reason.message : '飞书搜索失败'
+
     if (
       this.includesSource(enabledSources, 'feishu')
       && parsed.mode === 'feishu'
@@ -196,17 +199,18 @@ export class OmniService {
   }
 
   private async searchFeishu(query: string, limit: number): Promise<OmniResult[]> {
-    const config = await this.getActiveFeishuConfig()
+    const config = await getActiveFeishuConfig()
 
-    if (!config) {
+    if (!hasFeishuCredentials(config)) {
       return []
     }
 
-    const feishuService = new FeishuService(config)
+    const feishuService = FeishuService.forConfig(config)
     const bookmarks = await feishuService.searchBookmarks(query)
+    const scope = feishuScope(config)
 
     return this.sliceByScore(
-      bookmarks.map((bookmark: any) => {
+      bookmarks.map((bookmark) => {
         const host = this.getHost(bookmark.url)
         const score = this.getSearchScore(query, [
           bookmark.title,
@@ -219,6 +223,7 @@ export class OmniService {
           id: `feishu:${bookmark.id}`,
           group: 'feishu',
           sourceLabel: config.name,
+          feishuScope: scope,
           title: bookmark.title || host || '未命名云书签',
           subtitle: bookmark.description?.trim() || host || bookmark.url,
           url: bookmark.url,
@@ -707,13 +712,13 @@ export class OmniService {
       throw new Error('当前页面无法保存到飞书')
     }
 
-    const config = await this.getActiveFeishuConfig()
+    const config = await getActiveFeishuConfig()
 
-    if (!config) {
+    if (!hasFeishuCredentials(config)) {
       throw new Error('请先在设置页配置飞书应用信息')
     }
 
-    const feishuService = new FeishuService(config)
+    const feishuService = FeishuService.forConfig(config)
     await feishuService.saveBookmark({
       title: currentTab.title || this.getHost(currentTab.url),
       url: currentTab.url,
@@ -850,77 +855,34 @@ export class OmniService {
     return currentTab
   }
 
-  private async getRecentItems(limit: number): Promise<OmniResult[]> {
+  private async readRecentItems(): Promise<OmniResult[]> {
     const storage = await browser.storage.local.get(RECENT_STORAGE_KEY)
-    const items = (storage[RECENT_STORAGE_KEY] as OmniResult[] | undefined) ?? []
-    return items.slice(0, limit).map(item => ({ ...item, group: 'recent', score: item.score + 20 }))
+    return (storage[RECENT_STORAGE_KEY] as OmniResult[] | undefined) ?? []
+  }
+
+  private async getRecentItems(limit: number): Promise<OmniResult[]> {
+    const items = await this.readRecentItems()
+    const config = items.some(item => item.id.startsWith('feishu:')) ? await getActiveFeishuConfig() : null
+    const scope = hasFeishuCredentials(config) ? feishuScope(config) : null
+    return items
+      .filter(item => !item.id.startsWith('feishu:') || (scope !== null && item.feishuScope === scope))
+      .slice(0, limit)
+      .map(item => ({ ...item, group: 'recent', score: item.score + 20 }))
   }
 
   private async saveRecentItem(result: OmniResult): Promise<void> {
-    const currentItems = await this.getRecentItems(MAX_RECENT_ITEMS)
+    const currentItems = await this.readRecentItems()
     const nextItems = [
       {
         ...result,
         group: result.group,
         score: 100,
       },
-      ...currentItems.filter(item => item.id !== result.id),
+      ...currentItems.filter(item => item.id !== result.id || item.feishuScope !== result.feishuScope),
     ].slice(0, MAX_RECENT_ITEMS)
 
     await browser.storage.local.set({
       [RECENT_STORAGE_KEY]: nextItems,
     })
-  }
-
-  private async getActiveFeishuConfig(): Promise<ActiveFeishuConfig | null> {
-    const configs = await getSettingsFromStorage<FeishuConfigItem[]>(
-      STORAGE_KEYS.FEISHU_CONFIGS,
-      [],
-    )
-    const activeConfigId = await getSettingsFromStorage<string>(
-      STORAGE_KEYS.ACTIVE_CONFIG_ID,
-      '',
-    )
-
-    const activeConfig = configs.find(config => config.id === activeConfigId)
-
-    if (activeConfig?.appId && activeConfig.appSecret && activeConfig.baseId && activeConfig.tableId) {
-      return {
-        name: activeConfig.name,
-        appId: activeConfig.appId,
-        appSecret: activeConfig.appSecret,
-        baseId: activeConfig.baseId,
-        tableId: activeConfig.tableId,
-      }
-    }
-
-    const legacyConfig = await getSettingsFromStorage<{
-      appId: string
-      appSecret: string
-      baseId: string
-      tableId: string
-    }>(
-      STORAGE_KEYS.LEGACY_FEISHU_CONFIG,
-      {
-        appId: '',
-        appSecret: '',
-        baseId: '',
-        tableId: '',
-      },
-    )
-
-    if (
-      legacyConfig.appId
-      && legacyConfig.appSecret
-      && legacyConfig.baseId
-      && legacyConfig.tableId
-    ) {
-      return {
-        name: '当前飞书配置',
-        ...legacyConfig,
-      }
-    }
-
-    return null
   }
 }

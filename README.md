@@ -70,12 +70,17 @@ pnpm install
 # 开发模式
 pnpm dev
 
-# 构建扩展
+# 构建 Chromium 扩展，输出到 extension/
 pnpm build
 
-# 打包扩展
+# 构建 Firefox 扩展，输出到 extension-firefox/
+pnpm build:firefox
+
+# 分别构建并打包 Chromium 与 Firefox 扩展
 pnpm pack
 ```
+
+单测可运行 `pnpm test --run`。浏览器端到端测试 `pnpm test:e2e` 使用 `extension/` 中已有的 Chromium 生产产物。
 
 ## 开源地址
 https://github.com/wumingluren/wm-cloud-bookmark

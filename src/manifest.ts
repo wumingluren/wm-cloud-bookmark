@@ -3,12 +3,14 @@ import type { Manifest } from 'webextension-polyfill'
 import type PkgType from '../package.json'
 import { isDev, isFirefox, port, r } from '../scripts/utils'
 
-export async function getManifest() {
+export async function getManifest({ firefox = isFirefox, development = isDev } = {}) {
   const pkg = (await fs.readJSON(r('package.json'))) as typeof PkgType
 
-  const manifest: Manifest.WebExtensionManifest = {
+  const manifest: Manifest.WebExtensionManifest & {
+    side_panel?: { default_path: string }
+  } = {
     manifest_version: 3,
-    name: isDev ? `${pkg.displayName || pkg.name}（开发版）` : pkg.displayName || pkg.name,
+    name: development ? `${pkg.displayName || pkg.name}（开发版）` : pkg.displayName || pkg.name,
     version: pkg.version,
     description: pkg.description,
     action: {
@@ -19,7 +21,7 @@ export async function getManifest() {
       page: './dist/options/index.html',
       open_in_tab: true,
     },
-    background: isFirefox
+    background: firefox
       ? {
           scripts: ['dist/background/index.mjs'],
           type: 'module',
@@ -36,26 +38,13 @@ export async function getManifest() {
       'tabs',
       'storage',
       'activeTab',
-      'favicon',
       'contextMenus',
       'scripting',
-      'sidePanel',
       'search',
       'bookmarks',
       'history',
     ],
-    host_permissions: ['*://*/*'],
-    content_scripts: [
-      {
-        matches: ['<all_urls>'],
-        js: ['dist/contentScripts/index.global.js'],
-        // Content script styles are loaded inside Shadow DOM at runtime to avoid leaking
-        // utility classes like `.hidden` or `.flex` into the host page.
-        all_frames: true,
-        match_about_blank: true,
-        world: 'ISOLATED',
-      },
-    ],
+    host_permissions: ['https://open.feishu.cn/*'],
     web_accessible_resources: [
       {
         resources: ['dist/contentScripts/style.css'],
@@ -63,7 +52,7 @@ export async function getManifest() {
       },
     ],
     content_security_policy: {
-      extension_pages: isDev
+      extension_pages: development
         ? `script-src 'self' http://localhost:${port}; object-src 'self'`
         : `script-src 'self'; object-src 'self'`,
     },
@@ -73,32 +62,26 @@ export async function getManifest() {
     commands: {
       'toggle-omni': {
         suggested_key: {
-          default: 'Ctrl+Shift+K',
-          mac: 'Command+Shift+K',
+          default: 'Alt+K',
         },
         description: '打开无名云书签 Omni 命令面板',
       },
     },
   }
 
-  if (isFirefox) {
+  if (firefox) {
+    manifest.browser_specific_settings = {
+      gecko: { id: 'wm-cloud-bookmark@wumingluren' },
+    }
     manifest.sidebar_action = {
       default_panel: 'dist/sidepanel/index.html',
     }
   }
   else {
-    ;(manifest as typeof manifest & {
-      side_panel?: {
-        default_path: string
-      }
-    }).side_panel = {
+    manifest.permissions?.push('favicon', 'sidePanel')
+    manifest.side_panel = {
       default_path: 'dist/sidepanel/index.html',
     }
-  }
-
-  if (isDev && false) {
-    delete manifest.content_scripts
-    manifest.permissions?.push('webNavigation')
   }
 
   return manifest

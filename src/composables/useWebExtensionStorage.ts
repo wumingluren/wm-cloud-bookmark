@@ -96,28 +96,33 @@ export function useWebExtensionStorage<T>(
   const data = (shallow ? shallowRef : ref)(initialValue) as Ref<T>
   // 获取序列化器
   const serializer = options.serializer ?? StorageSerializers[type]
+  let revision = 0
 
   /**
    * 从存储读取数据
    * @param event 存储变化事件(可选)
    */
-  async function read(event?: { key: string, newValue: string | null }) {
-    if (event && event.key !== key) return
-
+  async function read(change?: Storage.StorageChange) {
+    const currentRevision = ++revision
     try {
       // 获取原始存储值
-      const rawValue = event ? event.newValue : await storageInterface.getItem(key)
+      const rawValue: unknown = change ? change.newValue : await storageInterface.getItem(key)
+      const value = rawValue == null
+        ? rawInit
+        : typeof rawValue === 'string' ? await serializer.read(rawValue) as T : rawValue as T
+
+      if (currentRevision !== revision)
+        return
       
       if (rawValue == null) {
         // 如果存储值为空，使用初始值
         data.value = rawInit
         // 如果需要写入默认值且初始值不为空
-        if (writeDefaults && rawInit !== null)
+        if (!change && writeDefaults && rawInit !== null)
           await storageInterface.setItem(key, await serializer.write(rawInit))
       }
       else if (mergeDefaults) {
         // 如果需要合并默认值
-        const value = await serializer.read(rawValue) as T
         if (typeof mergeDefaults === 'function')
           data.value = mergeDefaults(value, rawInit)
         else if (type === 'object' && !Array.isArray(value))
@@ -127,7 +132,7 @@ export function useWebExtensionStorage<T>(
       }
       else {
         // 直接读取存储值
-        data.value = await serializer.read(rawValue) as T
+        data.value = value
       }
     }
     catch (error) {
@@ -163,12 +168,13 @@ export function useWebExtensionStorage<T>(
 
   // 如果需要监听存储变化
   if (listenToStorageChanges) {
-    const listener = async (changes: Record<string, Storage.StorageChange>) => {
+    const listener = async (changes: Record<string, Storage.StorageChange>, area: string) => {
+      if (area !== 'local' || !changes[key])
+        return
+
       try {
         pauseWatch() // 暂停监听避免循环
-        for (const [key, change] of Object.entries(changes)) {
-          await read({ key, newValue: change.newValue as string | null })
-        }
+        await read(changes[key])
       }
       finally {
         resumeWatch() // 恢复监听

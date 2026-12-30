@@ -13,6 +13,7 @@ export function useNewTabTheme() {
   const selectedThemeId = useWebExtensionStorage<NewTabThemeId>(
     NEW_TAB_THEME_STORAGE_KEY,
     DEFAULT_NEW_TAB_THEME_ID,
+    { writeDefaults: false },
   )
 
   watch(

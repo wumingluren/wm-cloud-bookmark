@@ -67,6 +67,7 @@ export interface OmniResult {
   id: string
   group: OmniResultGroupId
   sourceLabel: string
+  feishuScope?: string
   title: string
   subtitle?: string
   url?: string

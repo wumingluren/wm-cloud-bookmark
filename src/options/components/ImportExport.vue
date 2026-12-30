@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type {
-  ExportData,
-} from '~/composables/useSettings'
-import {
-  exportSettings,
-  importSettings,
-} from '~/composables/useSettings'
+import { exportSettings, importSettings } from '~/logic/settings'
 
 // 定义事件
 const emit = defineEmits(['showFolderSelect'])
@@ -16,11 +10,12 @@ const emit = defineEmits(['showFolderSelect'])
 const fileInput = ref<HTMLInputElement | null>(null)
 // 导入文本
 const importText = ref('')
+const includeSecrets = ref(false)
 
 // 导出到剪贴板
 async function exportToClipboard() {
   try {
-    const data = exportSettings()
+    const data = await exportSettings(includeSecrets.value)
     await navigator.clipboard.writeText(JSON.stringify(data, null, 2))
     ElMessage.success('配置已复制到剪贴板')
   }
@@ -30,9 +25,9 @@ async function exportToClipboard() {
 }
 
 // 导出为文件
-function exportToFile() {
+async function exportToFile() {
   try {
-    const data = exportSettings()
+    const data = await exportSettings(includeSecrets.value)
     const blob = new Blob([JSON.stringify(data, null, 2)], {
       type: 'application/json',
     })
@@ -58,6 +53,14 @@ function triggerFileInput() {
   fileInput.value?.click()
 }
 
+async function importBackup(json: string) {
+  const { missingSecrets } = await importSettings(JSON.parse(json))
+  if (missingSecrets)
+    ElMessage.warning('配置已导入，请为缺少 App Secret 的飞书配置补填凭证')
+  else
+    ElMessage.success('配置导入成功')
+}
+
 // 处理文件导入
 async function handleFileImport(event: Event) {
   const input = event.target as HTMLInputElement
@@ -66,25 +69,13 @@ async function handleFileImport(event: Event) {
 
   const file = input.files[0]
   try {
-    const text = await file.text()
-    const data = JSON.parse(text) as ExportData
-    const success = await importSettings(data)
-
-    if (success) {
-      ElMessage.success('配置导入成功')
-      // 重置文件输入
-      if (input)
-        input.value = ''
-    }
-    else {
-      ElMessage.error('配置导入失败：无效的配置数据')
-    }
+    await importBackup(await file.text())
   }
   catch (error) {
     ElMessage.error(`导入失败：${(error as Error).message}`)
-    // 重置文件输入
-    if (input)
-      input.value = ''
+  }
+  finally {
+    input.value = ''
   }
 }
 
@@ -96,16 +87,8 @@ async function importFromText() {
       return
     }
 
-    const data = JSON.parse(importText.value) as ExportData
-    const success = await importSettings(data)
-
-    if (success) {
-      ElMessage.success('配置导入成功')
-      importText.value = '' // 清空输入
-    }
-    else {
-      ElMessage.error('配置导入失败：无效的配置数据')
-    }
+    await importBackup(importText.value)
+    importText.value = ''
   }
   catch (error) {
     ElMessage.error(`导入失败：${(error as Error).message}`)
@@ -132,8 +115,12 @@ function showFolderSelect(type: 'json' | 'xlsx') {
             导出配置
           </h3>
           <p class="text-sm text-gray-500 mb-4">
-            将当前所有配置导出为 JSON 格式，可用于备份或迁移到其他设备，包含飞书配置、Omni 面板配置、Omni 主题和新标签页主题设置。
+            导出飞书配置和扩展设置。省略 App Secret 的备份可在导入后补填凭证。
           </p>
+          <label class="mb-4 flex items-center gap-2 text-sm text-gray-700">
+            <input v-model="includeSecrets" type="checkbox">
+            包含 App Secret（迁移凭证，请妥善保管）
+          </label>
           <div class="flex space-x-4">
             <button
               class="px-4 py-2 bg-primary text-white rounded hover:bg-[#66b1ff]"
@@ -145,7 +132,7 @@ function showFolderSelect(type: 'json' | 'xlsx') {
               class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600"
               @click="exportToFile"
             >
-              导出为Json文件
+              导出为 JSON 文件
             </button>
           </div>
         </div>

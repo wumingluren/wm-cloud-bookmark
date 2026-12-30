@@ -27,7 +27,7 @@ const searchModeInfo = computed(() =>
 )
 
 const canSubmit = computed(
-  () => searchInput.value.trim().length > 0 && !props.isLoading,
+  () => searchInput.value.trim().length > 0,
 )
 
 onMounted(() => {
@@ -69,7 +69,7 @@ function setSearchMode(nextModeIsBookmark: boolean) {
 }
 
 function toggleSearchMode() {
-  isBookmarkSearch.value = !isBookmarkSearch.value
+  setSearchMode(!isBookmarkSearch.value)
 }
 
 function clearSearch() {
@@ -118,7 +118,7 @@ function handleKeyDown(event: KeyboardEvent) {
       <span class="search-panel__shortcut">Tab 切换模式</span>
     </div>
 
-    <form class="search-form" @submit.prevent="handleSubmit">
+  <form class="search-form" :aria-busy="props.isLoading" @submit.prevent="handleSubmit">
       <div class="search-form__lens" aria-hidden="true">
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -138,7 +138,6 @@ function handleKeyDown(event: KeyboardEvent) {
         class="search-form__input"
         type="text"
         :placeholder="searchModeInfo.placeholder"
-        :disabled="isLoading"
         @keydown="handleKeyDown"
       >
 
